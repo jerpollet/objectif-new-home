@@ -1,5 +1,12 @@
 # Changelog
 
+## V3.11 (lien mort en un appui)
+- Cartes : icône « lien coupé » à gauche de Suivre (annonces qui ont un lien). Un appui met l'annonce à la corbeille avec la raison « Lien mort », suivie de ce qu'elle a perdu (« (était coup de cœur, était en contact) »). Le message propose « Annuler » pendant 8 s : l'annonce revient avec ses favoris et son suivi (« Suivi depuis » repart du jour).
+- Fenêtre de la corbeille : « Lien mort » ajouté aux raisons rapides, avec le même effet.
+- Corbeille : ces annonces vont dans « Plus disponibles », avec le motif « Lien mort », et ne comptent pas dans « Écartées par nous ».
+- API inchangée (action `corbeille` avec une raison) : pas de redéploiement Apps Script.
+- Service worker : cache `onh-v3-11`.
+
 ## V3.10 (corriger les infos d'une annonce)
 - Fiche : bouton « Corriger les infos » dans l'en-tête de la Note (annonces hors corbeille). Fenêtre (feuille du bas sur mobile) avec Prix, Surface, Terrain, Pièces, Chambres, Commune, Quartier, DPE (? ou A à G) et Garage (Inconnu, Oui, Non), pré-remplis avec les valeurs du tableau. Une case vidée efface l'info. Seules les valeurs qui changent sont envoyées ; bornes contrôlées (ex. prix de 1 000 à 20 000 000 €). Fermer sans enregistrer abandonne la saisie.
 - Écriture directe dans le tableau, optimiste comme les statuts (roue sur le bouton, retour en arrière et message rouge en cas d'échec). Message « Infos corrigées », complété par « la Prio sera revue à la prochaine veille » quand la commune ou le quartier change : le site ne connaît pas les secteurs, la Prio reste celle du tableau jusqu'à la veille.

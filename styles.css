@@ -69,6 +69,8 @@ a{color:inherit}
 .btn .roue{width:16px;height:16px;margin-right:2px}
 .message.attente{display:flex;align-items:center;gap:10px}
 .message .roue{width:14px;height:14px}
+.message.avec-action{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.message-action{color:#fff;font-weight:700;text-decoration:underline;text-underline-offset:3px;min-height:44px;margin:-12px -8px;padding:0 8px;flex:none}
 .note-etat .roue,.j-attente .roue{width:11px;height:11px;border-width:1.5px;margin-right:5px}
 .bandeau-echec{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--cible-fond);color:var(--cible-texte);padding:10px var(--gouttiere);font-size:13px;font-weight:500}
 .bandeau-echec button{flex:none;min-height:32px;color:var(--encre)}
@@ -234,6 +236,9 @@ a{color:inherit}
 .carte-lien .ico{width:18px;height:18px}
 .carte-lien:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .carte-bas-droite .carte-suivre{margin-right:0}
+/* Lien mort : à gauche de Suivre, un appui met à la corbeille. */
+.carte-bas-droite .carte-lien-mort{margin:-8px 0 -10px}
+.carte-lien-mort{color:var(--gris-clair)}
 .carte-suivre .ico{width:18px;height:18px;color:var(--gris-clair)}
 .carte-suivre.actif,.carte-suivre.actif .ico{color:var(--accent-600)}
 .carte-suivre:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

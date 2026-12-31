@@ -13,11 +13,13 @@
   /* Prio 5 = « Autres » : vos ajouts hors de nos secteurs, sans plafond propre. */
   var AUTRES = 5, NUMS_PRIO = [1, 2, 3, 4, 5];
   var MAX_NOTE = 2000, MAX_RAISON = 500, JOURNAL_VISIBLE = 5;
-  var RAISONS_RAPIDES = ["Trop cher", "Trop de travaux", "Pas de jardin", "Mauvais quartier", "Déjà vendue"];
+  var RAISONS_RAPIDES = ["Trop cher", "Trop de travaux", "Pas de jardin", "Mauvais quartier", "Déjà vendue", "Lien mort"];
   /* Retrait automatique : Corbeille à Oui et « Raison corbeille » qui commence par « Veille : » (posé par la veille seule). */
   var PREFIXE_VEILLE = /^Veille[ \u00a0]:[ \u00a0]/;
   var MOTIFS_VEILLE = {"annonce plus en ligne":"Plus en ligne", "vendue":"Vendue", "sous compromis":"Sous compromis", "sous offre":"Sous offre"};
-  var LIEN_A_REVERIFIER = 21;
+  /* Lien mort signalé par nous (bouton des cartes ou raison de la corbeille) : raison « Lien mort », suivie de ce que l'annonce a perdu, comme un retrait de la veille. */
+  var LIEN_MORT = "Lien mort", RE_LIEN_MORT = /^lien mort(?=\s*(\(|$))/i;
+  var LIEN_A_REVERIFIER = 21, DELAI_ANNULER = 8000;
   var TRIS = [
     {id:"pertinence", nom:"Pertinence", court:"Pertinence", sous:"Adéquation IA"},
     {id:"prixAsc", nom:"Prix croissant", court:"Prix ↑"},
@@ -73,6 +75,7 @@
     masquer:'<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
     suivre:'<path d="m15 18-.722-3.25"/><path d="M2 8a10.645 10.645 0 0 0 20 0"/><path d="m20 15-1.726-2.05"/><path d="m4 15 1.726-2.05"/><path d="m9 18 .722-3.25"/>',
     suivie:'<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+    lienMort:'<path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 19v3"/><path d="M19 16h3"/>',
     alerte:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
     cible:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     tri:'<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
@@ -246,14 +249,16 @@
     });
   }
   function annonces(){ return D ? D.annonces.filter(function(a){ return !a.masquee; }) : []; }
-  /* {motif, perdu} si la veille a retiré l'annonce (« Veille : sous compromis (était coup de cœur) »), sinon null. */
+  /* {motif, perdu, signale} si l'annonce n'est plus disponible : retirée par la veille (« Veille : sous compromis (était coup de cœur) »)
+     ou lien mort signalé par nous (signale : true). Sinon null. */
   function retraitVeille(a){
     var rc = txt(a && a.corbeille ? a.raisonCorbeille : "");
-    if (!PREFIXE_VEILLE.test(rc)) return null;
+    var signale = RE_LIEN_MORT.test(rc);
+    if (!signale && !PREFIXE_VEILLE.test(rc)) return null;
     var reste = rc.replace(PREFIXE_VEILLE, "").trim(), perdu = null;
     var m = /^(.*?)\s*\(([^()]*)\)$/.exec(reste);
     if (m){ reste = m[1]; perdu = txt(m[2]) || null; }
-    return {motif:MOTIFS_VEILLE[reste.toLowerCase()] || majuscule(reste) || "Plus en ligne", perdu:perdu};
+    return {motif:MOTIFS_VEILLE[reste.toLowerCase()] || majuscule(reste) || "Plus en ligne", perdu:perdu, signale:signale};
   }
   /* Le préfixe « Veille : » est réservé à la veille : retiré d'une raison saisie sur le site. */
   function sansPrefixeVeille(t){ return txt(t).replace(/^(\s*veille\s*:\s*)+/i, "").trim(); }
@@ -342,14 +347,16 @@
   /* ---------- Messages en bas d'écran ---------- */
   var minuteur = null;
   /* genre « attente » : roue + texte, reste affiché jusqu'au message suivant (25 s au plus, délai de l'API). */
-  function message(t, genre){
+  /* action : {texte, faire}, bouton dans le message (« Annuler »). */
+  function message(t, genre, action){
     var z = $("message");
     z.textContent = ""; z.hidden = !t;
     if (genre === "attente") z.appendChild(roue());
-    if (t) z.appendChild(document.createTextNode(t));
-    z.className = "message" + (genre === "erreur" ? " erreur" : genre === "attente" ? " attente" : "");
+    if (t) z.appendChild(action ? el("span", {texte:t}) : document.createTextNode(t));
+    if (action) z.appendChild(el("button", {type:"button", classe:"message-action", onclick:action.faire}, [action.texte]));
+    z.className = "message" + (genre === "erreur" ? " erreur" : genre === "attente" ? " attente" : "") + (action ? " avec-action" : "");
     clearTimeout(minuteur);
-    if (t) minuteur = setTimeout(function(){ z.hidden = true; }, genre === "erreur" ? 6000 : genre === "attente" ? DELAI_MAX : 2600);
+    if (t) minuteur = setTimeout(function(){ z.hidden = true; }, genre === "erreur" ? 6000 : genre === "attente" ? DELAI_MAX : action ? DELAI_ANNULER : 2600);
   }
   /* Loader infini des enregistrements en cours (1 à 3 s pour Apps Script). */
   function roue(){ return el("span", {classe:"roue", "aria-hidden":"true"}); }
@@ -732,6 +739,32 @@
       if (S.route.nom === "fiche" && S.route.num === a.num) fermerFiche();
       message("Mise à la corbeille…", "attente");
     }, {raison:raison, fait:function(){ message("Mise à la corbeille"); }});
+  }
+  /* Même parenthèse que la veille : la corbeille vide les favoris et le suivi, la raison en garde la trace. */
+  function raisonLienMort(a){
+    var perdu = estCoupDeCoeur(a) ? ["était coup de cœur"] : qui(a).map(function(p){ return "était favori de " + p.nom; });
+    if (a.enContact) perdu.push("était en contact");
+    return LIEN_MORT + (perdu.length ? " (" + perdu.join(", ") + ")" : "");
+  }
+  /* Un seul appui : corbeille tout de suite, avec « Annuler » dans le message (remet aussi les favoris et le suivi). */
+  function signalerLienMort(a){
+    var aimee = qui(a).slice(), suivie = !!a.enContact;
+    function annuler(){
+      var b = trouver(a.num) || a;
+      if (!b.corbeille) return;
+      changerStatut(b, "restaurer", true, function(){ message("Annulation…", "attente"); });
+      aimee.forEach(function(p){ changerStatut(b, "favori", true, null, {qui:p.id}); });
+      if (suivie) changerStatut(b, "contact", true);
+      S.files[b.num].then(function(){ if (!b.corbeille) message("Annulé : l'annonce n°" + b.num + " est de retour"); });
+    }
+    changerStatut(a, "corbeille", true, function(){ message("Lien mort : mise à la corbeille…", "attente"); },
+      {raison:raisonLienMort(a), fait:function(){ message("n°" + a.num + " à la corbeille (lien mort)", null, {texte:"Annuler", faire:annuler}); }});
+  }
+  /* À gauche de Suivre, sur les cartes (rien si pas de lien). */
+  function boutonLienMort(a){
+    if (a.corbeille || !lienSur(a.lien)) return null;
+    return el("button", {type:"button", classe:"carte-lien carte-lien-mort", "aria-label":"Lien mort : mettre l'annonce n°" + a.num + " à la corbeille", title:"Lien mort : mettre à la corbeille",
+      onclick:function(e){ e.stopPropagation(); signalerLienMort(a); }}, [ico("lienMort")]);
   }
   function restaurer(a){
     var ou = a.prio === AUTRES ? nomPrio(AUTRES) : "la Prio " + a.prio;
@@ -1280,7 +1313,7 @@
       ligneCriteres(a),
       suivi
         ? el("div", {classe:"carte-contact"}, [ico("suivie"), el("span", {texte:"Suivi depuis le " + (dateCourte(a.enContactDepuis) || "?")})])
-        : el("div", {classe:"carte-bas"}, [caseComparer(a), el("div", {classe:"carte-bas-droite"}, [boutonSuivre(a), lienCarte(a)])]),
+        : el("div", {classe:"carte-bas"}, [caseComparer(a), el("div", {classe:"carte-bas-droite"}, [boutonLienMort(a), boutonSuivre(a), lienCarte(a)])]),
       suivi ? derniereActivite(a) : null
     ]);
     var art = el("article", {classe:"carte" + (choisie ? " choisie" : "") + (suivi ? " carte-suivi" : ""), "aria-label":lieu(a) + ", " + (estNb(a.prix) ? euros(a.prix) : "prix non précisé")}, [
@@ -2249,7 +2282,7 @@
   }
 
   /* ---------- Corbeille ---------- */
-  /* Deux groupes : nos décisions, puis les annonces retirées par la veille (plus disponibles). */
+  /* Deux groupes : nos décisions, puis les annonces plus disponibles (retirées par la veille, ou lien mort signalé). */
   function vueCorbeille(){
     var l = dansCorbeille(), nous = l.filter(function(a){ return !retraitVeille(a); }), auto = l.filter(retraitVeille);
     var intro = "Gardées pour que la veille ne les repropose jamais.";
@@ -2259,7 +2292,7 @@
     if (!D){ box.appendChild(squelettes("list")); return box; }
     if (!l.length){ box.appendChild(el("p", {classe:"vide", texte:"La corbeille est vide."})); return box; }
     function bouton(a){ return el("button", {type:"button", classe:"btn btn-contour", disabled:!!S.ops[a.num], onclick:function(){ restaurer(a); }}, ["Restaurer"]); }
-    function retiree(a){ return (retraitVeille(a) ? "Retirée par la veille le " : "Retirée le ") + (dateCourte(a.corbeilleLe || a.statutLe) || "?") + " · " + courtPrio(a.prio); }
+    function retiree(a){ var rv = retraitVeille(a); return (rv && !rv.signale ? "Retirée par la veille le " : "Retirée le ") + (dateCourte(a.corbeilleLe || a.statutLe) || "?") + " · " + courtPrio(a.prio); }
     function raison(a){
       var rv = retraitVeille(a);
       if (rv) return el("p", {classe:"raison-retrait"}, [el("span", {classe:"tag tag-retrait", texte:"Plus disponible"}), el("span", {texte:rv.motif + (rv.perdu ? " · " + rv.perdu : "")})]);
@@ -2481,7 +2514,7 @@
         el("button", {type:"button", classe:"btn btn-danger", onclick:function(){
           var brut = txt(zone.value), raison = sansPrefixeVeille(brut).slice(0, MAX_RAISON);
           delete S.brouillons[k]; S.dialogue = null;
-          mettreCorbeille(a, raison);
+          mettreCorbeille(a, raison.toLowerCase() === LIEN_MORT.toLowerCase() ? raisonLienMort(a) : raison);
           if (raison !== brut.slice(0, MAX_RAISON)) message("« Veille : » est réservé à la veille : retiré de la raison");
         }}, [ico("trash"), el("span", {texte:"Mettre à la corbeille"})])
       ];
