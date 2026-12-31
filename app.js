@@ -29,6 +29,7 @@
   var CHAMPS_STATUT = ["aimeePar", "enContact", "enContactDepuis", "corbeille", "corbeilleLe", "statutLe", "raisonCorbeille"];
   /* Champs gardés en local pendant une écriture en cours (mise à jour optimiste). */
   /* Infos corrigeables à la main depuis la fiche (action « corriger », mêmes bornes que CORRIGEABLES dans Code.gs). */
+  var ETATS_BIEN = ["Habitable en l'état", "À rafraîchir", "À rénover"];
   var CORRIGEABLES = [
     {k:"prix", lib:"Prix", unite:"€", min:1000, max:20000000},
     {k:"surface", lib:"Surface", unite:"m²", min:1, max:5000},
@@ -38,8 +39,14 @@
     {k:"commune", lib:"Commune", texte:true},
     {k:"quartier", lib:"Quartier", texte:true},
     {k:"dpe", lib:"DPE"},
-    {k:"garage", lib:"Garage"}
+    {k:"garage", lib:"Garage"},
+    {k:"etat", lib:"État général"},
+    {k:"energieMin", lib:"Énergie, au moins", unite:"€/an", min:1, max:99999, charge:true},
+    {k:"energieMax", lib:"Énergie, au plus", unite:"€/an", min:1, max:99999, charge:true},
+    {k:"taxeFonciere", lib:"Taxe foncière", unite:"€/an", min:1, max:99999, charge:true}
   ];
+  /* Colonnes recalculées par l'API après une correction : relues dans sa réponse, jamais calculées ici. */
+  var CHAMPS_RECALCULES = ["score", "atouts", "vigilance", "vigilanceCriteres", "resume", "titre", "pepite"];
   var CHAMPS_CORRIGES = CORRIGEABLES.map(function(c){ return c.k; });
   var CHAMPS_LOCAUX = CHAMPS_STATUT.concat(["notes"], CHAMPS_CORRIGES);
   var API_TEST = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
@@ -513,14 +520,27 @@
           return test.attendre({ok:true, annonce:test.pourSite(a)});
         }
         if (c.action === "corriger"){
-          var ch = [];
+          var ch = [], avant = {};
           Object.keys(c.champs || {}).forEach(function(k){
             var av = a[k] === undefined ? null : a[k], ap = c.champs[k];
             if (av === ap) return;
+            avant[k] = av;
             if (ap === null) delete a[k]; else a[k] = ap;
             ch.push(k + " : " + (av === null ? "vide" : av) + " → " + (ap === null ? "vide" : ap));
           });
-          return test.attendre({ok:true, annonce:test.pourSite(a), journal:ch.length ? [test.copie(journaliser("Correction", "Corrigé · " + ch.join(" · ")))] : []});
+          if (!ch.length) return test.attendre({ok:true, annonce:test.pourSite(a), journal:[]});
+          var entrees = [test.copie(journaliser("Correction", "Corrigé · " + ch.join(" · ")))];
+          /* Le vrai recalcul de l'API (fonctions pures de Code.gs), pour ne pas en tenir une deuxième version. */
+          return fetch("apps-script/Code.gs", {cache:"no-store"}).then(function(r){ return r.text(); }).then(function(src){
+            var api = new Function(src + "\n;return {calcul:recalculAnnonce_, texte:texteRecalcul_};")();
+            var maj = api.calcul(a, avant, d.reglages);
+            if (Object.keys(maj).length){
+              var t = api.texte(a, maj);
+              Object.keys(maj).forEach(function(k){ a[k] = maj[k]; });
+              entrees.push(test.copie(journaliser("Recalcul", t)));
+            }
+            return test.attendre({ok:true, annonce:test.pourSite(a), journal:entrees});
+          });
         }
         if (c.action === "journal"){
           if (!txt(c.texte)) return test.attendre().then(function(){ throw erreur("Commentaire vide."); });
@@ -930,6 +950,7 @@
     var v = a[c.k];
     if (c.k === "garage") return v === true ? "oui" : v === false ? "non" : "";
     if (c.k === "dpe") return dpe(a) || "";
+    if (c.k === "etat") return etatNorm(a) || "";
     if (c.texte) return txt(v);
     return estNb(v) ? nb(v) : "";
   }
@@ -944,14 +965,16 @@
     if (!t) return null;
     if (c.k === "garage") return t === "oui";
     if (c.k === "dpe") return t.toUpperCase();
+    if (c.k === "etat") return t;
     if (c.texte) return t.slice(0, 80);
-    var n = Number(t.replace(/[\s\u00a0\u202f€m²]/g, "").replace(",", "."));
+    var n = Number(t.replace(/\/\s*an\s*$/i, "").replace(/[\s\u00a0\u202f€m²]/g, "").replace(",", "."));
     if (!isFinite(n) || n < c.min || n > c.max) return {erreur:c.lib + " : entre " + nb(c.min) + " et " + nb(c.max) + (c.unite ? " " + c.unite : "")};
     return Math.round(n);
   }
   function valeurActuelle(a, k){
     if (k === "garage") return a.garage === true ? true : a.garage === false ? false : null;
     if (k === "dpe") return dpe(a);
+    if (k === "etat") return etatNorm(a);
     if (k === "commune" || k === "quartier") return txt(a[k]) || null;
     return estNb(a[k]) ? a[k] : null;
   }
@@ -964,10 +987,14 @@
       if (v && typeof v === "object"){ err = v.erreur; return; }
       if (v !== valeurActuelle(a, c.k)){ ch[c.k] = v; n++; }
     });
+    if (!err){
+      var mi = lireChamp({lib:"", min:1, max:99999}, b.energieMin), ma = lireChamp({lib:"", min:1, max:99999}, b.energieMax);
+      if (mi !== null && ma !== null && mi > ma) err = "Énergie : le montant « au moins » dépasse le montant « au plus »";
+    }
     return err ? {erreur:err} : {champs:ch, n:n};
   }
   function corrigerInfos(a, champs){
-    var num = a.num, avant = {};
+    var num = a.num, avant = {}, scoreAvant = adequation(a);
     CHAMPS_CORRIGES.forEach(function(k){ if (k in a) avant[k] = a[k]; });
     Object.keys(champs).forEach(function(k){ if (champs[k] === null) delete a[k]; else a[k] = champs[k]; });
     S.ops[num] = (S.ops[num] || 0) + 1;
@@ -977,10 +1004,13 @@
       return ecrire({action:"corriger", num:num, champs:champs}).then(function(r){
         S.ops[num]--; if (!S.ops[num]){ delete S.ops[num]; delete S.opsAction[num]; }
         var b = trouver(num) || a;
-        if (r.annonce && r.annonce.num === num) CHAMPS_CORRIGES.forEach(function(k){ if (k in r.annonce) b[k] = r.annonce[k]; else delete b[k]; });
+        if (r.annonce && r.annonce.num === num) CHAMPS_CORRIGES.concat(CHAMPS_RECALCULES).forEach(function(k){ if (k in r.annonce) b[k] = r.annonce[k]; else delete b[k]; });
         (Array.isArray(r.journal) ? r.journal : []).forEach(ajouterEntree);
         ecrireCache();
-        message(champs.commune !== undefined || champs.quartier !== undefined ? "Infos corrigées · la Prio sera revue à la prochaine veille" : "Infos corrigées");
+        if (b.prio === AUTRES) b.pepite = false;
+        var s = adequation(b);
+        message("Infos corrigées" + (s !== null && s !== scoreAvant ? " · adéquation " + (scoreAvant ? scoreAvant + " → " : "") + s + " / 100" : "")
+          + (champs.commune !== undefined || champs.quartier !== undefined ? " · la Prio sera revue à la prochaine veille" : ""));
         rendre();
       }, function(e){
         S.ops[num]--; if (!S.ops[num]){ delete S.ops[num]; delete S.opsAction[num]; }
@@ -992,13 +1022,15 @@
       });
     });
   }
-  function formulaireCorr(a){
+  /* charges : seulement l'énergie et la taxe foncière (bouton du bloc Coût). */
+  function formulaireCorr(a, charges){
     var b = brouillonCorr(a), k = cleCorr(a);
     var erreur = el("p", {classe:"dlg-erreur", role:"alert"});
     function champ(c){
       var id = "corr-" + c.k;
-      if (c.k === "dpe" || c.k === "garage"){
-        var choix = c.k === "dpe" ? [["", "?"]].concat("ABCDEFG".split("").map(function(l){ return [l, l]; })) : [["", "Inconnu"], ["oui", "Oui"], ["non", "Non"]];
+      if (c.k === "dpe" || c.k === "garage" || c.k === "etat"){
+        var choix = c.k === "dpe" ? [["", "?"]].concat("ABCDEFG".split("").map(function(l){ return [l, l]; })) : c.k === "etat" ? [["", "Inconnu"]].concat(ETATS_BIEN.map(function(e){ return [e, e === ETATS_BIEN[0] ? "Habitable" : e]; }))
+          : [["", "Inconnu"], ["oui", "Oui"], ["non", "Non"]];
         return el("div", {classe:"corr-champ corr-large"}, [
           el("span", {classe:"dlg-label", id:id, texte:c.lib}),
           el("div", {classe:"segmente corr-choix" + (c.k === "dpe" ? " corr-dpe" : ""), role:"group", "aria-labelledby":id}, choix.map(function(x){
@@ -1019,8 +1051,11 @@
     }
     return {
       corps:[
-        el("p", {classe:"dlg-aide", texte:"D'après l'annonce. Une case vide efface l'info. La veille garde vos corrections et revoit la Prio si la commune change."}),
-        el("div", {classe:"corr-grille"}, CORRIGEABLES.map(champ)),
+        el("p", {classe:"dlg-aide", texte:charges ? "Montants par an, d'après l'annonce, le DPE ou l'agence. La fiche les ramène au mois. Une case vide efface l'info."
+          : "D'après l'annonce ou l'agence. Une case vide efface l'info. L'adéquation, les atouts et les points de vigilance sont recalculés. La Prio est revue par la veille si la commune ou le quartier change."}),
+        charges ? null : el("div", {classe:"corr-grille"}, CORRIGEABLES.filter(function(c){ return !c.charge; }).map(champ)),
+        charges ? null : el("h3", {classe:"surtitre-sec corr-titre", texte:"Charges estimées"}),
+        el("div", {classe:"corr-grille"}, CORRIGEABLES.filter(function(c){ return c.charge; }).map(champ)),
         erreur
       ],
       valider:function(){
@@ -1080,7 +1115,7 @@
     var j = jour(d) === jour(auj) ? "aujourd'hui" : jour(d) === jour(hier) ? "hier" : jourCourt(iso);
     return j + " · " + heure(iso);
   }
-  var ICONES_JOURNAL = {Favori:"heart", Contact:"suivie", Corbeille:"trash", Restauration:"retour", Commentaire:"message", Correction:"crayon"};
+  var ICONES_JOURNAL = {Favori:"heart", Contact:"suivie", Corbeille:"trash", Restauration:"retour", Commentaire:"message", Correction:"crayon", Recalcul:"cible"};
   function icoEntree(e){ return ico(e.type === "Corbeille" && /^Restaurée/.test(txt(e.texte)) ? "retour" : (ICONES_JOURNAL[e.type] || "historique")); }
   function envoyerCommentaire(a, zone){
     var k = "journal-" + a.num, texte = txt(zone ? zone.value : S.brouillons[k]).slice(0, MAX_NOTE);
@@ -1528,11 +1563,15 @@
       sec.appendChild(ligneCout("Prix frais compris", "≈ " + euros(a.prix + notaire), {total:true}));
     } else sec.appendChild(el("p", {classe:"inconnu", texte:"Prix non précisé dans l'annonce."}));
     var en = energieMois(a), tx = taxeMois(a);
-    var ch = el("div", {classe:"charges"}, [el("h4", {classe:"surtitre-sec", texte:"Charges selon l'annonce"})]);
-    if (!en && tx === null) ch.appendChild(el("p", {classe:"inconnu", texte:"Charges non précisées dans l'annonce."}));
+    var ch = el("div", {classe:"charges"}, [el("div", {classe:"note-tete"}, [
+      el("h4", {classe:"surtitre-sec", texte:"Charges estimées"}),
+      a.corbeille ? null : el("button", {type:"button", classe:"btn btn-contour btn-petit btn-corriger", "aria-label":(en && tx !== null ? "Modifier" : "Compléter") + " les charges",
+        onclick:function(){ ouvrirDialogue({type:"corriger", num:a.num, charges:true}); }}, [enCours(a, "corriger") ? roue() : null, el("span", {texte:en && tx !== null ? "Modifier" : "Compléter"})])
+    ])]);
+    if (!en && tx === null) ch.appendChild(el("p", {classe:"inconnu", texte:"Énergie et taxe foncière non précisées."}));
     else {
       ch.appendChild(ligneCout("Énergie", en ? "≈ " + plage(en) + " / mois" : null, {dpe:pastilleDpe(a, "fiche")}));
-      ch.appendChild(ligneCout("Taxe foncière", tx !== null ? "≈ " + nb(tx) + " € / mois" : null));
+      ch.appendChild(ligneCout("Taxe foncière", tx !== null ? "≈ " + nb(tx) + " € / mois" : null, tx !== null ? {sous:nb(a.taxeFonciere) + " € / an"} : null));
       if (en && tx !== null) ch.appendChild(ligneCout("Charges connues", "≈ " + plage({lo:en.lo + tx, hi:en.hi + tx}) + " / mois", {total:true, sous:"hors assurance"}));
     }
     sec.appendChild(ch);
@@ -1593,7 +1632,7 @@
           el("ul", {classe:"hc-liste"}, ecarts.map(function(t){ return el("li", {texte:t}); }))
         ]) : null,
         el("div", {classe:"encart-adequation"}, [ico("cible"), el("div", null, [
-          el("b", {texte:s !== null ? "Adéquation " + s + " / 100" : "Adéquation non notée"}),
+          enCours(a, "corriger") ? el("b", {classe:"adeq-calcul"}, [roue(), "Recalcul de l'adéquation…"]) : el("b", {texte:s !== null ? "Adéquation " + s + " / 100" : "Adéquation non notée"}),
           a.pepite ? el("small", {texte:"Pépite"}) : null
         ])]),
         txt(a.resume) ? el("p", {classe:"fiche-resume", texte:txt(a.resume)}) : null,
@@ -2519,7 +2558,7 @@
         }}, [ico("trash"), el("span", {texte:"Mettre à la corbeille"})])
       ];
     } else if (d.type === "corriger"){
-      var f = formulaireCorr(a);
+      var f = formulaireCorr(a, d.charges);
       corps = [el("p", {classe:"dlg-resume", texte:resume})].concat(f.corps);
       pied = [
         el("button", {type:"button", classe:"btn btn-contour", onclick:function(){ delete S.brouillons[cleCorr(a)]; fermerDialogue(); }}, ["Annuler"]),
@@ -2535,7 +2574,7 @@
         el("button", {type:"button", classe:"btn btn-danger", onclick:function(){ S.dialogue = null; delete S.brouillons[cleNote(a)]; enregistrerNote(a, ""); rendre(true); }}, ["Vider la note"])
       ];
     }
-    var titre = d.type === "corbeille" ? "Mettre à la corbeille ?" : d.type === "corriger" ? "Corriger les infos" : "Vider la note ?";
+    var titre = d.type === "corbeille" ? "Mettre à la corbeille ?" : d.type === "corriger" ? (d.charges ? "Charges estimées" : "Corriger les infos") : "Vider la note ?";
     return el("div", {classe:"couche couche-dialogue"}, [
       el("div", {classe:"voile", onclick:fermerDialogue}),
       el("div", {classe:"feuille dialogue", role:"alertdialog", "aria-modal":"true", "aria-label":titre}, [

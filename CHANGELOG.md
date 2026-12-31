@@ -1,5 +1,14 @@
 # Changelog
 
+## V3.12 (recalcul après correction, état et charges modifiables)
+- Après « Corriger les infos », l'API recalcule tout de suite l'adéquation, les atouts et les points de vigilance, au lieu d'attendre la veille. Le score de la veille n'est pas refait : il est déplacé de la différence de points entre les infos d'avant et d'après (`POINTS` dans `Code.gs`, ordre de grandeur mesuré sur les annonces déjà notées ; seuils lus dans l'onglet Réglages). Une annonce jamais notée part de 50 dès que prix et surface sont connus.
+- Points de vigilance : ce qui n'est plus vrai est retiré, y compris dans une liste (« DPE, garage et état non précisés » devient « État non précisé ») ; ce que la correction révèle est ajouté (DPE E, pas de garage, prix au-delà du budget…, avec « Écart : » pour nos ajouts). Atouts : valeurs mises à jour, atouts contredits retirés, nouveaux atouts factuels. Résumé : seules les mentions « à confirmer / non précisé » sont mises à jour.
+- Pépite : retirée si la correction la contredit, jamais attribuée (la veille s'en charge). La Prio reste revue par la veille.
+- Fenêtre « Corriger les infos » : État général, énergie (au moins, au plus) et taxe foncière. Bloc Coût : bouton « Compléter » / « Modifier » les charges ; la taxe foncière affiche aussi son montant annuel. L'énergie et la taxe n'entrent pas dans l'adéquation.
+- Journal : ligne Type « Recalcul » (« Adéquation : 60 → 76 · atouts et points de vigilance mis à jour »).
+- API à recopier et redéployer (BASCULE.md § 11). `recalculerCorrections()` rattrape les corrections faites depuis la dernière veille.
+- Service worker : cache `onh-v3-12`.
+
 ## V3.11 (lien mort en un appui)
 - Cartes : icône « lien coupé » à gauche de Suivre (annonces qui ont un lien). Un appui met l'annonce à la corbeille avec la raison « Lien mort », suivie de ce qu'elle a perdu (« (était coup de cœur, était en contact) »). Le message propose « Annuler » pendant 8 s : l'annonce revient avec ses favoris et son suivi (« Suivi depuis » repart du jour).
 - Fenêtre de la corbeille : « Lien mort » ajouté aux raisons rapides, avec le même effet.

@@ -992,6 +992,10 @@ body.sans-onglets .message{bottom:calc(84px + env(safe-area-inset-bottom, 0px))}
 .note-tete{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .note-tete > .surtitre-sec{display:flex;align-items:center;gap:6px;font-size:16px;font-weight:800}
 .btn-corriger{gap:6px}
+.dlg-corps .corr-titre{margin:18px 0 6px;padding:0}
+.charges .note-tete{margin-bottom:2px}
+.charges .note-tete > .surtitre-sec{font-size:11px;font-weight:700;margin:0}
+.encart-adequation .adeq-calcul{display:flex;align-items:center;gap:8px}
 .corr-grille{display:grid;grid-template-columns:repeat(2, minmax(0,1fr));gap:4px 12px}
 .corr-champ{display:flex;flex-direction:column;gap:4px;min-width:0}
 .corr-large{grid-column:1 / -1}

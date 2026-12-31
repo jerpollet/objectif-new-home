@@ -190,3 +190,19 @@ Aucune écriture dans le tableau. Site et API sont indépendants : l'ancien site
 | 5 | Jérémy | Recette, sans écriture exprès : à la prochaine restauration faite depuis le site, vérifier la ligne du Journal (Type « Corbeille », texte « Restaurée… »). |
 
 Retour arrière : revert du commit V3.8 sur `main`, puis Apps Script › ancienne version notée à l'étape 1. Rien à défaire dans le tableau.
+
+## 11. Bascule V3.12 (recalcul après correction)
+
+Aucune colonne ajoutée. Avec l'ancienne API, le nouveau site fonctionne mais refuse d'enregistrer l'état et les charges
+(« Correction interdite ») et ne recalcule rien : redéployer l'API d'abord. Ne pas le faire pendant une veille.
+
+| # | Qui | Action |
+|---|---|---|
+| 1 | Jérémy | Noter la version actuellement déployée (§ 2, étape 2) : c'est la version de retour arrière. |
+| 2 | Jérémy | Apps Script : remplacer tout `Code.gs` par [`apps-script/Code.gs`](apps-script/Code.gs) (V3.12), enregistrer. ▶ `testerLecture` (`ok=true`). |
+| 3 | Jérémy | ▶ `recalculerCorrections`, une fois : recalcule les annonces corrigées depuis la dernière veille (le journal d'exécution les liste). |
+| 4 | Jérémy | Déployer › Gérer les déploiements › crayon › **Nouvelle version** › Déployer (même URL `/exec`). |
+| 5 | Claude Code | Pousser `main`, attendre GitHub Pages, contrôler le site en lecture. |
+
+Retour arrière : revert du commit V3.12 sur `main`, puis Apps Script › ancienne version notée à l'étape 1. Les scores et textes
+recalculés restent dans le tableau ; la veille les revoit.

@@ -12,5 +12,7 @@ Une application web Apps Script liée au Sheet sert d'API ; aucune donnée réel
 
 La clé d'accès n'est jamais dans ce dépôt : elle est transmise par un lien privé `#cle=…`, reste dans l'adresse et sur l'appareil.
 
+Tests du recalcul après correction (`Code.gs` exécuté contre un tableau simulé) : `node test/recalcul.test.js`.
+
 Développement local : `python3 -m http.server 8765`, puis http://127.0.0.1:8765/?test=1 (données fictives, écritures simulées, aucun accès aux vraies données).
 Partage reçu en mode test : http://127.0.0.1:8765/?test=1&partage_texte=Regarde%20https%3A%2F%2Fwww.leboncoin.fr%2Fad%2Fventes_immobilieres%2F1234567890 ; contrôle du bouton Partager : `onhTests.partage()` dans la console.
